@@ -1,0 +1,135 @@
+version: '3.8'
+
+# ============================================================
+# INFRAESTRUTURA DE BANCOS DE DADOS - Docker Compose
+# MongoDB + MySQL com persistência e rede isolada
+# ============================================================
+
+services:
+  # ---------------------------------------------------------
+  # MongoDB - Banco de dados NoSQL orientado a documentos
+  # ---------------------------------------------------------
+  mongodb:
+    image: mongo:7.0
+    container_name: mongodb-server
+    restart: unless-stopped
+    environment:
+      # Usuário root e senha (altere em produção!)
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: admin123
+      MONGO_INITDB_DATABASE: app_database
+    ports:
+      # Porta padrão do MongoDB
+      - "27017:27017"
+    volumes:
+      # Volume persistente para dados
+      - mongodb_data:/data/db
+      # Volume para configurações (opcional)
+      - mongodb_config:/data/configdb
+    networks:
+      - database-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # ---------------------------------------------------------
+  # MySQL - Banco de dados relacional
+  # ---------------------------------------------------------
+  mysql:
+    image: mysql:8.0
+    container_name: mysql-server
+    restart: unless-stopped
+    environment:
+      # Configurações de root
+      MYSQL_ROOT_PASSWORD: root123
+      # Usuário da aplicação (opcional, mas recomendado)
+      MYSQL_USER: appuser
+      MYSQL_PASSWORD: apppass123
+      # Database inicial
+      MYSQL_DATABASE: app_database
+    ports:
+      # Porta padrão do MySQL
+      - "3306:3306"
+    volumes:
+      # Volume persistente para dados
+      - mysql_data:/var/lib/mysql
+      # Scripts de inicialização (executados na primeira vez)
+      - ./init-scripts/mysql:/docker-entrypoint-initdb.d:ro
+    networks:
+      - database-network
+    command: >
+      --default-authentication-plugin=mysql_native_password
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # ---------------------------------------------------------
+  # Mongo Express - Interface web para MongoDB (opcional)
+  # Acesse: http://localhost:8081
+  # ---------------------------------------------------------
+  mongo-express:
+    image: mongo-express:1.0.2
+    container_name: mongo-express-ui
+    restart: unless-stopped
+    environment:
+      ME_CONFIG_MONGODB_ADMINUSERNAME: admin
+      ME_CONFIG_MONGODB_ADMINPASSWORD: admin123
+      ME_CONFIG_MONGODB_URL: mongodb://admin:admin123@mongodb-server:27017/
+      ME_CONFIG_BASICAUTH_USERNAME: admin
+      ME_CONFIG_BASICAUTH_PASSWORD: admin123
+    ports:
+      - "8081:8081"
+    networks:
+      - database-network
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+  # ---------------------------------------------------------
+  # Adminer - Interface web para MySQL (opcional)
+  # Acesse: http://localhost:8080
+  # ---------------------------------------------------------
+  adminer:
+    image: adminer:4.8.1
+    container_name: adminer-ui
+    restart: unless-stopped
+    environment:
+      ADMINER_DEFAULT_SERVER: mysql-server
+      ADMINER_DESIGN: pepa-linha
+    ports:
+      - "8080:8080"
+    networks:
+      - database-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+# ============================================================
+# VOLUMES PERSISTENTES
+# ============================================================
+volumes:
+  mongodb_data:
+    driver: local
+  mongodb_config:
+    driver: local
+  mysql_data:
+    driver: local
+
+# ============================================================
+# REDE PERSONALIZADA
+# ============================================================
+networks:
+  database-network:
+    driver: bridge
+    name: database-network
+    ipam:
+      config:
+        - subnet: 172.25.0.0/16
